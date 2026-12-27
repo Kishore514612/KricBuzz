@@ -61,7 +61,7 @@ export class SimulatorService implements OnApplicationShutdown {
     if (this.timer) return;
     this.running = true;
     void this.tick();
-    this.timer = setInterval(() => void this.tick(), 2000);
+    this.timer = setInterval(() => void this.tick(), 500);
   }
 
   async onApplicationShutdown(): Promise<void> {

@@ -188,3 +188,68 @@ test('illegal balls lock overs, byes count as legal, and wickets notify', async 
     }
   }
 });
+
+test('simulator polls every 500 ms but delivers no faster than the 2-second minimum', async () => {
+  const elapsedValues = [1500, 1999, 2000, 3000];
+  const database = {
+    query: async () => ({
+      rows: [{ elapsed_ms: elapsedValues.shift() ?? null }],
+    }),
+  };
+  let finishTick!: () => void;
+  const redis = {
+    acquireLock: async () => true,
+    releaseLock: async () => finishTick(),
+  };
+  let intervalMs: number | undefined;
+  let intervalCallback: (() => void) | undefined;
+  let deliveries = 0;
+  const previousSetInterval = Object.getOwnPropertyDescriptor(globalThis, 'setInterval');
+  Object.defineProperty(globalThis, 'setInterval', {
+    configurable: true,
+    value: (callback: () => void, milliseconds: number) => {
+      intervalCallback = callback;
+      intervalMs = milliseconds;
+      return 1;
+    },
+  });
+
+  const service = new SimulatorService(
+    database as never as DatabaseService,
+    redis as never as RedisService,
+    {} as RealtimeService,
+    {} as CommentaryService,
+    {} as never,
+    {} as never,
+  );
+  service.deliver = async () => {
+    deliveries += 1;
+    return { ball: {} as never };
+  };
+
+  const runTick = async (trigger: () => void) => {
+    const finished = new Promise<void>((resolve) => {
+      finishTick = resolve;
+    });
+    trigger();
+    await finished;
+  };
+
+  try {
+    await runTick(() => service.start());
+    assert.equal(intervalMs, 500);
+    assert.equal(deliveries, 0);
+
+    await runTick(() => intervalCallback?.());
+    assert.equal(deliveries, 0);
+    await runTick(() => intervalCallback?.());
+    assert.equal(deliveries, 1);
+    await runTick(() => intervalCallback?.());
+    assert.equal(deliveries, 2);
+  } finally {
+    await service.onApplicationShutdown();
+    if (previousSetInterval) {
+      Object.defineProperty(globalThis, 'setInterval', previousSetInterval);
+    }
+  }
+});

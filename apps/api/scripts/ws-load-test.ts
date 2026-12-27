@@ -43,6 +43,7 @@ const perClientLatency = Array.from({ length: clientCount }, () => ({
 let completedBalls = 0;
 let missedBallCount = 0;
 let slowestDeliveryMs = 0;
+let longestBallGapMs = 0;
 let replaySeq: number | undefined;
 let rejectOnFailure!: (error: Error) => void;
 let resolveReady!: () => void;
@@ -58,6 +59,7 @@ const allClientsReady = new Promise<void>((resolve) => {
 });
 const readyClients = new Set<number>();
 const lastSeqByClient = new Map<number, number>();
+const lastBallAtByClient = new Map<number, number>();
 const missedSequences = new Map<number, Set<number>>();
 
 function observePrimaryClient(socket: WebSocket, clientIndex: number): void {
@@ -102,6 +104,19 @@ function observePrimaryClient(socket: WebSocket, clientIndex: number): void {
     lastSeqByClient.set(clientIndex, Math.max(previousSeq ?? seq, seq));
     const receivedWallTime = Date.now();
     const receivedMonotonicTime = performance.now();
+    const previousBallAt = lastBallAtByClient.get(clientIndex);
+    if (previousBallAt !== undefined) {
+      const gapMs = receivedMonotonicTime - previousBallAt;
+      longestBallGapMs = Math.max(longestBallGapMs, gapMs);
+      if (gapMs > 3000) {
+        rejectOnFailure(
+          new Error(
+            `Client ${clientIndex + 1} observed a ${gapMs.toFixed(1)} ms gap between consecutive balls (maximum 3000 ms).`,
+          ),
+        );
+      }
+    }
+    lastBallAtByClient.set(clientIndex, receivedMonotonicTime);
     const createdAt = Date.parse(message.createdAt);
     if (!Number.isFinite(createdAt)) {
       rejectOnFailure(new Error(`Ball seq ${seq} has an invalid createdAt timestamp.`));
@@ -243,7 +258,7 @@ async function main(): Promise<void> {
     assert.equal(replayedSeq, replaySeq);
 
     console.log(
-      `${clientCount} clients: ${completedBalls} balls reached everyone within 1 second; slowest first-to-last arrival ${slowestDeliveryMs.toFixed(1)} ms; ${missedBallCount} balls missed the 1-second window; ${missedSequences.size} sequence numbers were missed by ${[...missedSequences.values()].reduce((total, clientsMissing) => total + clientsMissing.size, 0)} client-deliveries. Replay since=${replaySeq - 1} returned seq=${replayedSeq}.`,
+      `${clientCount} clients: ${completedBalls} balls reached everyone within 1 second; slowest first-to-last arrival ${slowestDeliveryMs.toFixed(1)} ms; longest per-client ball gap ${longestBallGapMs.toFixed(1)} ms (limit 3000 ms); ${missedBallCount} balls missed the 1-second window; ${missedSequences.size} sequence numbers were missed by ${[...missedSequences.values()].reduce((total, clientsMissing) => total + clientsMissing.size, 0)} client-deliveries. Replay since=${replaySeq - 1} returned seq=${replayedSeq}.`,
     );
     console.log(
       `createdAt-to-receipt latency uses an HTTP Date-header clock-offset estimate of ${clockOffsetMs.toFixed(0)} ms (+/- ${clockOffsetUncertaintyMs.toFixed(0)} ms from header precision and RTT); CDN/proxy-to-app clock difference is not independently known.`,

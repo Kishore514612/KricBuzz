@@ -92,7 +92,8 @@ npm run test:ws-load -w @krikbuzz/api -- "wss://your-api-host/ws?matchId=demo" 6
 ```
 
 The script connects 50 clients, checks that each observed ball reaches all
-clients within one second, then verifies replay using `since`. It reports the
+clients within one second, fails if any client's gap between consecutive balls
+exceeds three seconds, then verifies replay using `since`. It reports the
 slowest first-to-last client arrival, per-client `createdAt`-to-receipt
 latencies, missed sequence numbers, and replay result. The latter latency
 adjusts for clock offset using the WebSocket handshake's HTTP `Date` header;
