@@ -28,21 +28,27 @@ returns 503 when no provider is available.
 
 ## Architecture and scaling
 
-The Next.js PWA is the presentation layer. It loads the active innings from
-`GET /api/matches/:id/balls/current`, then follows ball and commentary events
-over `/ws`.
-PostgreSQL is the durable source for deliveries, commentary, predictions,
-chat, and replay cursors. Redis coordinates simulator ownership and rate
-limits, and fans WebSocket events across API instances; reconnect replay reads
-missed deliveries from PostgreSQL by sequence number.
+See [`ARCHITECTURE.md`](ARCHITECTURE.md) for the Mermaid diagrams, migration
+data model, runtime flows, trade-offs, and scaling limits.
 
-For horizontal API scaling, run stateless API replicas behind a load balancer
-that supports WebSocket upgrades. Replicas must share the same PostgreSQL and
-Redis services; Redis Pub/Sub carries cross-instance fan-out, while sequence
-replay protects clients from transient disconnects. Monitor PostgreSQL pool
-usage and Redis capacity as replica count and concurrent sockets grow. Redis
-Pub/Sub is not durable, so PostgreSQL remains the recovery path. The web PWA
-can scale independently through its static hosting/CDN.
+## Feature status
+
+Statuses describe the implementation in this repository. “Done” does not
+claim that every possible browser/device combination has been independently
+certified.
+
+| SRS item | Feature | Status | Evidence / limits |
+|---|---|---|---|
+| M1 | Authentication and roles | Done | Signup/login, hashed passwords, expiring bearer tokens, fan/admin roles, and contract tests. |
+| M2 | Live feed and scorecard | Done | Persisted sequence feed, active-innings scorecard, extras-aware totals, and offline scorecard recovery. |
+| M3 | Real-time delivery | Done | WebSocket replay/gap recovery and the live 50-client test passed the one-second delivery target. |
+| M4 | Predictions and leaderboard | Done | Server-side locking/scoring, uniqueness constraint, and ordered leaderboard. |
+| M5 | Fan chat and moderation | Done | Authenticated chat, limits, local blocklist plus LLM moderation, and fail-closed provider errors. |
+| M6 | AI commentary (M6a) and Ask the match (M6b) | Done | Async grounded commentary and stored-data Ask queries with provider fallbacks and tests. |
+| M7 | Product quality | Partial | Responsive layout, connection/error states, keyboard focus styling, and labelled controls exist; full accessibility and viewport acceptance has not been independently verified. |
+| G1 | Two hubs sharing events through Redis Pub/Sub | Partial | Redis Pub/Sub fan-out is implemented; two-instance behavior is not verified. |
+| G2 | AI innings summary with three highlights | Done | Summary is generated from stored innings data asynchronously, with three highlights and a template fallback. |
+| Bonus | Optional live-link feature | Partial | Push notifications and offline PWA are implemented; voice input is not done, and optional-feature acceptance on the live link is not independently verified. |
 
 ## Run locally
 
@@ -65,6 +71,20 @@ moderation deliberately fails closed if AI moderation is unavailable.
 Configure VAPID keys as described in `docs/configuration.md` to enable wicket
 push alerts. Ask answers can be read aloud using the browser's speech synthesis.
 
+## Test fan login
+
+There is no fixed demo fan login seeded by the project. The seed script creates
+the demo match and players, and creates an admin only when `ADMIN_EMAIL` and
+`ADMIN_PASSWORD` are configured. To test fan-only features, use **Sign up** in
+the web app with a name, email, and password (at least 8 characters); then use
+that email and password with **Sign in**. Signup assigns the `fan` role.
+
+## AI usage log
+
+- GitHub Copilot: coding and audits.
+- Claude: the SRS, decisions, and deployment help.
+- Gemini and Groq: AI providers used inside the app.
+
 To exercise WebSocket fan-out against a live or staging URL, run:
 
 ```powershell
@@ -72,6 +92,22 @@ npm run test:ws-load -w @krikbuzz/api -- "wss://your-api-host/ws?matchId=demo" 6
 ```
 
 The script connects 50 clients, checks that each observed ball reaches all
-clients within one second, then verifies replay using `since`. It requires a
-ball to be delivered during the selected duration.
+clients within one second, then verifies replay using `since`. It reports the
+slowest first-to-last client arrival, per-client `createdAt`-to-receipt
+latencies, missed sequence numbers, and replay result. The latter latency
+adjusts for clock offset using the WebSocket handshake's HTTP `Date` header;
+the estimate is coarse (one-second header precision) and cannot account for
+any clock difference between the CDN/proxy and API process.
+
+Latest live run against `https://cricbuzz-0bz3.onrender.com` (60 seconds):
+
+- 50 clients each received 17 measured balls; slowest first-to-last arrival
+  was 149 ms, with 0 balls outside the one-second window and 0 sequence gaps.
+- All clients received the replayed ball: `since=4158` returned `seq=4159`.
+- Clock-adjusted per-client average `createdAt`-to-receipt estimates ranged
+  from -30.5 ms to -12.6 ms; per-client extrema ranged from -39 ms to 116 ms.
+  The clock offset estimate was +1311 ms with estimated uncertainty of
+  +/-716 ms, excluding unknown CDN/proxy-to-API clock skew. Treat these
+  creation-to-receipt figures as approximate, not precise one-way latency;
+  the negative estimates are within that uncertainty.
 

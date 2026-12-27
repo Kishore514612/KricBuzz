@@ -251,6 +251,7 @@ export function MatchCentre() {
   const [scorecardUpdatedAt, setScorecardUpdatedAt] = useState<string | null>(null);
   const [feedError, setFeedError] = useState('');
   const [connection, setConnection] = useState<'connecting' | 'live' | 'recovering'>('connecting');
+  const [viewerCount, setViewerCount] = useState<number | null>(null);
   const [inningsSummary, setInningsSummary] = useState<InningsSummaryMessage | null>(null);
   const [commentary, setCommentary] = useState<Record<number, string>>({});
   const [chats, setChats] = useState<ChatMessage[]>([]);
@@ -644,6 +645,12 @@ export function MatchCentre() {
             setChatHistoryLoaded(true);
           } else if (envelope.type === 'over_result') {
             await refreshLeaderboard(matchId);
+          } else if (
+            envelope.type === 'viewers' &&
+            Number.isSafeInteger(envelope.count) &&
+            (envelope.count as number) >= 0
+          ) {
+            setViewerCount(envelope.count as number);
           } else if (envelope.type === 'summary') {
             if (isInningsSummaryMessage(message)) setInningsSummary(message);
             await fetchCurrentInnings();
@@ -655,6 +662,7 @@ export function MatchCentre() {
       socket.onerror = () => socket.close();
       socket.onclose = () => {
         if (disposed) return;
+        setViewerCount(null);
         setConnection('recovering');
         attempt += 1;
         const base = Math.min(30_000, 500 * 2 ** Math.min(attempt, 6));
@@ -933,6 +941,11 @@ export function MatchCentre() {
           <span className={`connection ${connection}`}>
             <span aria-hidden="true" />{connection === 'live' ? 'LIVE' : connection === 'recovering' ? 'RECONNECTING' : 'CONNECTING'}
           </span>
+          {viewerCount !== null && (
+            <span className="viewer-count" aria-live="polite">
+              {viewerCount} watching
+            </span>
+          )}
           {user ? (
             <button className="button button-quiet" onClick={() => { setToken(''); setUser(null); }}>
               {user.name} · Sign out

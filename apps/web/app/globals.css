@@ -80,6 +80,19 @@ a {
   box-shadow: 0 0 10px rgba(199, 243, 107, 0.6);
 }
 
+.viewer-count {
+  display: inline-flex;
+  align-items: center;
+  min-height: 27px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  font-family: 'DM Mono', monospace;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
 .hero-compact {
   padding: clamp(42px, 7vw, 76px) 0 38px;
 }

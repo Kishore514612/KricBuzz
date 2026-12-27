@@ -36,7 +36,10 @@ type SocketMessage =
       innings: number;
       text: string;
       highlights: [string, string, string];
-    };
+    }
+  | { type: 'viewers'; count: number };
+
+type ViewerPresenceMessage = { type: 'viewer_presence'; count: number };
 
 interface SocketClient {
   matchId: string;
@@ -62,8 +65,13 @@ export class RealtimeService {
   private readonly instanceId = randomUUID();
   private readonly events = new EventEmitter();
   private readonly clients = new Set<SocketClient>();
+  private readonly viewerPresence = new Map<
+    string,
+    { matchId: string; count: number; updatedAt: number }
+  >();
   private server?: WebSocketServer;
   private pingTimer?: NodeJS.Timeout;
+  private viewerTimer?: NodeJS.Timeout;
   private redisSubscribed = false;
 
   constructor(
@@ -80,9 +88,21 @@ export class RealtimeService {
           const event = JSON.parse(message) as {
             origin: string;
             matchId: string;
-            payload: SocketMessage;
+            payload: SocketMessage | ViewerPresenceMessage;
           };
           if (event.origin !== this.instanceId) {
+            if (event.payload.type === 'viewer_presence') {
+              this.viewerPresence.set(`${event.origin}\0${event.matchId}`, {
+                matchId: event.matchId,
+                count: event.payload.count,
+                updatedAt: Date.now(),
+              });
+              this.broadcastLocal(event.matchId, {
+                type: 'viewers',
+                count: this.getViewerCount(event.matchId),
+              });
+              return;
+            }
             this.broadcastLocal(event.matchId, event.payload);
           }
         } catch (error) {
@@ -125,6 +145,9 @@ export class RealtimeService {
     });
 
     this.pingTimer = setInterval(() => this.pingClients(), 25_000);
+    this.viewerTimer = setInterval(() => {
+      void this.publishViewerHeartbeats();
+    }, 5_000);
   }
 
   async emit(matchId: string, payload: SocketMessage): Promise<void> {
@@ -149,6 +172,13 @@ export class RealtimeService {
 
   async onApplicationShutdown(): Promise<void> {
     if (this.pingTimer) clearInterval(this.pingTimer);
+    if (this.viewerTimer) clearInterval(this.viewerTimer);
+    const activeMatchIds = new Set(
+      [...this.clients]
+        .filter((client) => client.socket.readyState === WebSocket.OPEN)
+        .map((client) => client.matchId),
+    );
+    await Promise.all([...activeMatchIds].map((matchId) => this.publishViewerPresence(matchId, 0)));
     for (const client of this.clients) client.socket.close(1001, 'Server shutting down');
     await new Promise<void>((resolve) => this.server?.close(() => resolve()) ?? resolve());
   }
@@ -177,13 +207,14 @@ export class RealtimeService {
       alive: true,
     };
     this.clients.add(client);
+    void this.publishViewerPresence(matchId, this.localViewerCount(matchId));
     socket.on('pong', () => {
       client.alive = true;
     });
-    socket.on('close', () => this.clients.delete(client));
+    socket.on('close', () => this.removeClient(client));
     socket.on('error', (error) => {
       console.error('WebSocket connection error', error);
-      this.clients.delete(client);
+      this.removeClient(client);
     });
 
     let lastSeq = requestedSince;
@@ -276,6 +307,72 @@ export class RealtimeService {
       }
       client.alive = false;
       client.socket.ping();
+    }
+  }
+
+  private localViewerCount(matchId: string): number {
+    return [...this.clients].filter(
+      (client) =>
+        client.matchId === matchId &&
+        client.socket.readyState === WebSocket.OPEN,
+    ).length;
+  }
+
+  private getViewerCount(matchId: string): number {
+    const now = Date.now();
+    let count = 0;
+    for (const [key, presence] of this.viewerPresence) {
+      if (now - presence.updatedAt > 15_000) {
+        this.viewerPresence.delete(key);
+      } else if (presence.matchId === matchId) {
+        count += presence.count;
+      }
+    }
+    return count;
+  }
+
+  private removeClient(client: SocketClient): void {
+    if (!this.clients.delete(client)) return;
+    void this.publishViewerPresence(
+      client.matchId,
+      this.localViewerCount(client.matchId),
+    );
+  }
+
+  private async publishViewerHeartbeats(): Promise<void> {
+    const matchIds = new Set(
+      [...this.clients]
+        .filter((client) => client.socket.readyState === WebSocket.OPEN)
+        .map((client) => client.matchId),
+    );
+    await Promise.all(
+      [...matchIds].map((matchId) =>
+        this.publishViewerPresence(matchId, this.localViewerCount(matchId)),
+      ),
+    );
+  }
+
+  private async publishViewerPresence(matchId: string, count: number): Promise<void> {
+    const key = `${this.instanceId}\0${matchId}`;
+    this.viewerPresence.set(key, { matchId, count, updatedAt: Date.now() });
+    this.broadcastLocal(matchId, {
+      type: 'viewers',
+      count: this.getViewerCount(matchId),
+    });
+    try {
+      await this.redis.publish(
+        'krikbuzz:events',
+        JSON.stringify({
+          origin: this.instanceId,
+          matchId,
+          payload: { type: 'viewer_presence', count },
+        }),
+      );
+    } catch (error) {
+      console.error(
+        'Viewer count could not be shared through Redis',
+        error instanceof Error ? error.message : String(error),
+      );
     }
   }
 }

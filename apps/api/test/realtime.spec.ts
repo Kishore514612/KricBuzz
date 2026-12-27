@@ -89,7 +89,9 @@ test('WebSocket buffers events while replay and chat history load', { timeout: 5
     });
     socket.on('message', (data) => {
       received.push(JSON.parse(String(data)) as Record<string, unknown>);
-      if (received.length === 5) resolveMessages();
+      if (received.filter((message) => message.type !== 'viewers').length === 5) {
+        resolveMessages();
+      }
     });
     socket.on('error', rejectMessages);
     await once(socket, 'open');
@@ -113,24 +115,100 @@ test('WebSocket buffers events while replay and chat history load', { timeout: 5
     releaseReplay();
     await allMessages;
 
+    const replayMessages = received.filter((message) => message.type !== 'viewers');
     assert.deepEqual(
-      received.map((message) => message.type),
+      replayMessages.map((message) => message.type),
       ['ball', 'ball', 'ball', 'chat_history', 'chat'],
     );
     assert.deepEqual(
-      received.slice(0, 3).map((message) => message.seq),
+      replayMessages.slice(0, 3).map((message) => message.seq),
       [1, 2, 3],
     );
     assert.deepEqual(
-      (received[3].messages as { id: string }[]).map((message) => message.id),
+      (replayMessages[3].messages as { id: string }[]).map((message) => message.id),
       ['chat-1', 'chat-2'],
     );
-    assert.equal(received[4].id, 'chat-3');
+    assert.equal(replayMessages[4].id, 'chat-3');
   } finally {
     releaseReplay();
     if (socket?.readyState === WebSocket.OPEN) {
       socket.close();
       await once(socket, 'close');
+    }
+    await realtime.onApplicationShutdown();
+    if (server.listening) {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  }
+});
+
+test('viewer count updates on open sockets periodically as a separate seq-free message', { timeout: 10000 }, async () => {
+  const database = {
+    query: async (sql: string) => {
+      if (sql.includes('FROM cricket_match')) return { rowCount: 1, rows: [{}] };
+      if (sql.includes('FROM chat_message')) return { rowCount: 0, rows: [] };
+      throw new Error(`Unexpected database query: ${sql}`);
+    },
+  };
+  const matches = { getBalls: async () => ({ balls: [] }) };
+  const redis = {
+    subscribe: async () => undefined,
+    publish: async () => undefined,
+  };
+  const realtime = new RealtimeService(
+    database as never as DatabaseService,
+    matches as never as MatchesService,
+    redis as never as RedisService,
+  );
+  const server: Server = createServer();
+  let first: WebSocket | undefined;
+  let second: WebSocket | undefined;
+  const waitForViewerCount = (socket: WebSocket, count: number, timeoutMs = 3000) =>
+    new Promise<Record<string, unknown>>((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        socket.off('message', onMessage);
+        reject(new Error(`Did not receive viewer count ${count}`));
+      }, timeoutMs);
+      const onMessage = (data: Buffer) => {
+        const message = JSON.parse(String(data)) as Record<string, unknown>;
+        if (message.type !== 'viewers' || message.count !== count) return;
+        clearTimeout(timeout);
+        socket.off('message', onMessage);
+        resolve(message);
+      };
+      socket.on('message', onMessage);
+    });
+
+  try {
+    await realtime.attach(server);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as AddressInfo;
+
+    first = new WebSocket(`ws://127.0.0.1:${port}/ws?matchId=demo&since=0`);
+    const firstOne = waitForViewerCount(first, 1);
+    await once(first, 'open');
+    const one = await firstOne;
+    assert.equal('seq' in one, false);
+
+    const firstTwo = waitForViewerCount(first, 2);
+    second = new WebSocket(`ws://127.0.0.1:${port}/ws?matchId=demo&since=0`);
+    const secondTwo = waitForViewerCount(second, 2);
+    await once(second, 'open');
+    const [existingCount, joiningCount] = await Promise.all([firstTwo, secondTwo]);
+    assert.equal('seq' in existingCount, false);
+    assert.equal('seq' in joiningCount, false);
+
+    const backToOne = waitForViewerCount(first, 1);
+    second.close();
+    await once(second, 'close');
+    const oneAgain = await backToOne;
+    assert.equal('seq' in oneAgain, false);
+
+    const periodicOne = await waitForViewerCount(first, 1, 6500);
+    assert.equal('seq' in periodicOne, false);
+  } finally {
+    for (const socket of [first, second]) {
+      if (socket?.readyState === WebSocket.OPEN) socket.close();
     }
     await realtime.onApplicationShutdown();
     if (server.listening) {
