@@ -70,7 +70,18 @@ interface ApiError {
   error?: { code?: string; message?: string };
 }
 
-const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001/api';
+function normalizeApiUrl(value: string): string {
+  const url = new URL(value);
+  const path = url.pathname.replace(/\/+$/, '').replace(/(?:\/api)+$/i, '');
+  url.pathname = `${path}/api`;
+  url.search = '';
+  url.hash = '';
+  return url.toString().replace(/\/$/, '');
+}
+
+const apiUrl = normalizeApiUrl(
+  process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001/api',
+);
 const scorecardStorageKey = 'krikbuzz-scorecard-v1-demo';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
