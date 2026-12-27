@@ -35,6 +35,7 @@ test('illegal balls lock overs, byes count as legal, and wickets notify', async 
       legalBall: 0,
       wicket: false,
       forced: undefined,
+      endInnings: false,
     },
     {
       randomValue: 0.985,
@@ -42,6 +43,7 @@ test('illegal balls lock overs, byes count as legal, and wickets notify', async 
       legalBall: 1,
       wicket: false,
       forced: undefined,
+      endInnings: false,
     },
     {
       randomValue: 0.1,
@@ -49,9 +51,19 @@ test('illegal balls lock overs, byes count as legal, and wickets notify', async 
       legalBall: 1,
       wicket: true,
       forced: { action: 'wicket' },
+      endInnings: false,
+    },
+    {
+      randomValue: 0.1,
+      extra: null,
+      legalBall: 1,
+      wicket: true,
+      forced: { action: 'wicket' },
+      endInnings: true,
     },
   ] as const) {
     const state = initialState();
+    if (scenario.endInnings) state.inningsWickets = 9;
     let savedState: SimulatorState | undefined;
     const database = {
       transaction: async <T>(operation: (client: never) => Promise<T>) =>
@@ -74,10 +86,14 @@ test('illegal balls lock overs, byes count as legal, and wickets notify', async 
                   { id: 't1p1', name: 'Batter', team_id: 't1', batting_order: 1 },
                   { id: 't1p2', name: 'Partner', team_id: 't1', batting_order: 2 },
                   { id: 't2p1', name: 'Bowler', team_id: 't2', batting_order: 1 },
+                  { id: 't2p2', name: 'Bowling Partner', team_id: 't2', batting_order: 2 },
                 ],
               };
             }
             if (sql.includes('COALESCE(MAX(seq)')) return { rows: [{ seq: '1' }] };
+            if (sql.includes('COALESCE(SUM(runs_bat + extra_runs)')) {
+              return { rows: [{ runs: '0' }] };
+            }
             if (sql.startsWith('UPDATE cricket_match')) {
               savedState = JSON.parse(String(values[1])) as SimulatorState;
               return { rowCount: 1 };
@@ -88,6 +104,17 @@ test('illegal balls lock overs, byes count as legal, and wickets notify', async 
     };
     const emitted: unknown[] = [];
     const notified: unknown[] = [];
+    let resolveSummary!: (summary: {
+      type: 'summary';
+      cycle: number;
+      innings: number;
+      text: string;
+      highlights: [string, string, string];
+    }) => void;
+    let completeSummaryEmission!: () => void;
+    const summaryEmitted = new Promise<void>((resolve) => {
+      completeSummaryEmission = resolve;
+    });
     const realtime = { emit: async (_matchId: string, event: unknown) => { emitted.push(event); } };
     const commentary = { enqueue: () => undefined };
     const notifications = {
@@ -96,12 +123,36 @@ test('illegal balls lock overs, byes count as legal, and wickets notify', async 
         return Promise.resolve();
       },
     };
+    const summaryService = {
+      create: () =>
+        new Promise<{
+          type: 'summary';
+          cycle: number;
+          innings: number;
+          text: string;
+          highlights: [string, string, string];
+        }>((resolve) => {
+          resolveSummary = resolve;
+        }),
+    };
+    realtime.emit = async (_matchId: string, event: unknown) => {
+      emitted.push(event);
+      if (
+        typeof event === 'object' &&
+        event !== null &&
+        'type' in event &&
+        event.type === 'summary'
+      ) {
+        completeSummaryEmission();
+      }
+    };
     const service = new SimulatorService(
       database as never as DatabaseService,
       {} as RedisService,
       realtime as never as RealtimeService,
       commentary as never as CommentaryService,
       notifications as never,
+      summaryService as never,
     );
     const originalRandom = Math.random;
     let result: Awaited<ReturnType<SimulatorService['deliver']>>;
@@ -114,11 +165,26 @@ test('illegal balls lock overs, byes count as legal, and wickets notify', async 
 
     assert.equal(result.ball.extra?.type ?? null, scenario.extra);
     assert.equal(result.ball.legalBall, scenario.legalBall);
-    assert.equal(savedState?.overStarted, true);
-    assert.equal(savedState?.legalBall, scenario.legalBall);
-    assert.equal(savedState?.inningsRuns, scenario.wicket ? 0 : 1);
+    assert.equal(savedState?.overStarted, !scenario.endInnings);
+    assert.equal(savedState?.legalBall, scenario.endInnings ? 0 : scenario.legalBall);
+    assert.equal(
+      savedState?.inningsRuns,
+      scenario.endInnings || scenario.wicket ? 0 : 1,
+    );
     assert.equal(Boolean(result.ball.wicket), scenario.wicket);
     assert.equal(notified.length, scenario.wicket ? 1 : 0);
-    assert.equal(emitted.length, 1);
+    assert.equal(emitted.length, scenario.endInnings ? 2 : 1);
+    if (scenario.endInnings) {
+      resolveSummary({
+        type: 'summary',
+        cycle: 1,
+        innings: 1,
+        text: 'Chennai Super Kings closed the innings.',
+        highlights: ['Score: 0/10.', 'No batter scored runs.', 'No boundaries.'],
+      });
+      await summaryEmitted;
+      assert.equal(emitted.length, 3);
+      assert.equal((emitted[2] as { type: string }).type, 'summary');
+    }
   }
 });

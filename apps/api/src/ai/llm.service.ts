@@ -14,6 +14,18 @@ const ASK_QUERIES = [
 
 export type AskQuery = (typeof ASK_QUERIES)[number];
 
+export interface InningsSummaryFacts {
+  battingTeam: string;
+  runs: number;
+  wickets: number;
+  legalBalls: number;
+  overs: string;
+  runRate: string;
+  topScorer: { name: string; runs: number; ballsFaced: number } | null;
+  fours: number;
+  sixes: number;
+}
+
 interface Provider {
   name: 'Gemini' | 'Groq';
   key?: string;
@@ -86,6 +98,47 @@ export class LlmService {
         throw new Error('LLM returned invalid commentary lines');
       }
       return parsed as string[];
+    });
+  }
+
+  async summarizeInnings(facts: InningsSummaryFacts): Promise<string> {
+    const system = [
+      'Write a short, factual recap of a completed cricket innings using only the stored facts in the JSON input.',
+      'Do not infer a match result, target, momentum, or causes. Do not add names or numbers.',
+      'Return only JSON in this shape: {"text":"one or two concise sentences"}.',
+    ].join(' ');
+    return this.complete(system, JSON.stringify(facts), (response) => {
+      const parsed: unknown = JSON.parse(response);
+      if (
+        typeof parsed !== 'object' ||
+        parsed === null ||
+        !('text' in parsed) ||
+        typeof parsed.text !== 'string' ||
+        parsed.text.trim().length === 0 ||
+        parsed.text.length > 300
+      ) {
+        throw new Error('LLM returned an invalid innings summary');
+      }
+      const allowedNumbers = new Set([
+        String(facts.runs),
+        String(facts.wickets),
+        String(facts.legalBalls),
+        facts.overs,
+        String(Math.floor(facts.legalBalls / 6)),
+        String(facts.legalBalls % 6),
+        facts.runRate,
+        String(Number(facts.runRate)),
+        String(facts.fours),
+        String(facts.sixes),
+        ...(facts.topScorer
+          ? [String(facts.topScorer.runs), String(facts.topScorer.ballsFaced)]
+          : []),
+      ]);
+      const mentionedNumbers = parsed.text.match(/\d+(?:\.\d+)?/g) ?? [];
+      if (mentionedNumbers.some((number) => !allowedNumbers.has(number))) {
+        throw new Error('LLM added numbers not present in innings data');
+      }
+      return parsed.text.trim();
     });
   }
 

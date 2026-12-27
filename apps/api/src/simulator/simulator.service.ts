@@ -13,6 +13,10 @@ import { BallDto, PlayerDto } from '../matches/ball.types';
 import { RealtimeService } from '../realtime/realtime.service';
 import { RedisService } from '../redis/redis.service';
 import { PushNotificationService } from '../notifications/push-notification.service';
+import {
+  InningsSummaryMessage,
+  InningsSummaryService,
+} from '../ai/innings-summary.service';
 import { ForcedDelivery, SimulatorState } from './simulator.types';
 
 interface MatchRow extends QueryResultRow {
@@ -49,6 +53,8 @@ export class SimulatorService implements OnApplicationShutdown {
     @Inject(CommentaryService) private readonly commentary: CommentaryService,
     @Inject(PushNotificationService)
     private readonly notifications: PushNotificationService,
+    @Inject(InningsSummaryService)
+    private readonly inningsSummary: InningsSummaryService,
   ) {}
 
   start(): void {
@@ -198,15 +204,7 @@ export class SimulatorService implements OnApplicationShutdown {
         state.inningsRuns >= state.target;
       const inningsEnded =
         state.inningsWickets >= 10 || state.over >= 20 || chaseWon;
-      let summary:
-        | {
-            type: 'summary';
-            cycle: number;
-            innings: number;
-            text: string;
-            highlights: [string, string, string];
-          }
-        | undefined;
+      let summary: InningsSummaryMessage | undefined;
 
       if (inningsEnded) {
         if (!overResult && state.overStarted) {
@@ -301,7 +299,17 @@ export class SimulatorService implements OnApplicationShutdown {
     }
     this.commentary.enqueue(result.ball);
     if (result.overResult) await this.realtime.emit(matchId, result.overResult);
-    if (result.summary) await this.realtime.emit(matchId, result.summary);
+    if (result.summary) {
+      void this.inningsSummary
+        .create(matchId, result.summary)
+        .then((summary) => this.realtime.emit(matchId, summary))
+        .catch((error: unknown) => {
+          console.error(
+            'Failed to generate or broadcast innings summary',
+            error instanceof Error ? error.message : String(error),
+          );
+        });
+    }
     return { ball: result.ball };
   }
 

@@ -45,6 +45,14 @@ interface Ball {
   createdAt: string;
 }
 
+interface InningsSummaryMessage {
+  type: 'summary';
+  cycle: number;
+  innings: number;
+  text: string;
+  highlights: [string, string, string];
+}
+
 interface ChatMessage {
   id: string;
   user: { id: string; name: string };
@@ -86,6 +94,19 @@ const scorecardStorageKey = 'krikbuzz-scorecard-v1-demo';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
+}
+
+function isInningsSummaryMessage(value: unknown): value is InningsSummaryMessage {
+  return (
+    isRecord(value) &&
+    value.type === 'summary' &&
+    Number.isSafeInteger(value.cycle) &&
+    Number.isSafeInteger(value.innings) &&
+    typeof value.text === 'string' &&
+    Array.isArray(value.highlights) &&
+    value.highlights.length === 3 &&
+    value.highlights.every((highlight) => typeof highlight === 'string')
+  );
 }
 
 function isSavedScorecard(value: unknown): value is SavedScorecard {
@@ -204,6 +225,7 @@ export function MatchCentre() {
   const [scorecardUpdatedAt, setScorecardUpdatedAt] = useState<string | null>(null);
   const [feedError, setFeedError] = useState('');
   const [connection, setConnection] = useState<'connecting' | 'live' | 'recovering'>('connecting');
+  const [inningsSummary, setInningsSummary] = useState<InningsSummaryMessage | null>(null);
   const [commentary, setCommentary] = useState<Record<number, string>>({});
   const [chats, setChats] = useState<ChatMessage[]>([]);
   const [chatHistoryLoaded, setChatHistoryLoaded] = useState(false);
@@ -479,6 +501,7 @@ export function MatchCentre() {
           } else if (envelope.type === 'over_result') {
             await refreshLeaderboard(matchId);
           } else if (envelope.type === 'summary') {
+            if (isInningsSummaryMessage(message)) setInningsSummary(message);
             const data = await requestJson<{ matches: Match[] }>('/matches');
             setMatch(data.matches.find((entry) => entry.id === matchId) ?? null);
           }
@@ -811,6 +834,25 @@ export function MatchCentre() {
             </>
           )}
         </section>
+
+        {inningsSummary && (
+          <section className="panel" aria-labelledby="innings-summary-title" aria-live="polite">
+            <div className="panel-heading">
+              <div>
+                <p className="eyebrow">CYCLE {inningsSummary.cycle} · INNINGS {inningsSummary.innings}</p>
+                <h2 id="innings-summary-title">Innings summary</h2>
+              </div>
+            </div>
+            <p className="section-copy">{inningsSummary.text}</p>
+            <ol>
+              {inningsSummary.highlights.map((highlight, index) => (
+                <li key={`${inningsSummary.cycle}-${inningsSummary.innings}-${index}`}>
+                  {highlight}
+                </li>
+              ))}
+            </ol>
+          </section>
+        )}
 
         <section className="panel prediction-panel" aria-labelledby="prediction-title">
           <div className="panel-heading">

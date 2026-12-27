@@ -17,6 +17,7 @@ import { PredictionsController } from './predictions/predictions.controller';
 import { PredictionsService } from './predictions/predictions.service';
 import { NotificationsController } from './notifications/notifications.controller';
 import { PushNotificationService } from './notifications/push-notification.service';
+import { InningsSummaryService } from './ai/innings-summary.service';
 
 @Module({
   imports: [AiModule, DatabaseModule, AuthModule, RedisModule, RealtimeModule],
@@ -36,6 +37,7 @@ import { PushNotificationService } from './notifications/push-notification.servi
     AskService,
     ChatService,
     PushNotificationService,
+    InningsSummaryService,
   ],
 })
 export class AppModule {}
