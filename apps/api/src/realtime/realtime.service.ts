@@ -196,7 +196,7 @@ export class RealtimeService {
     }
     client.lastBallSeq = lastSeq;
     const replay = await this.matches.getBalls(matchId, lastSeq);
-    for (const ball of replay.balls as BallDto[]) this.sendBall(client, ball);
+    for (const ball of replay.balls) this.sendBall(client, ball);
     client.ballsReady = true;
     client.bufferedBalls
       .sort((left, right) => left.seq - right.seq)

@@ -45,11 +45,21 @@ export class PredictionsService {
       if (!match) throw new NotFoundException('Unknown match');
       const state = match.simulator_state;
       const targetOver = state.overStarted ? state.over + 1 : state.over;
+      let predictionCycle = match.current_cycle;
+      let allowed =
+        input.innings === state.innings &&
+        input.over === targetOver &&
+        targetOver <= 19;
       if (
-        input.innings !== state.innings ||
-        input.over !== targetOver ||
-        targetOver > 19
+        !allowed &&
+        state.over === 19 &&
+        input.over === 0 &&
+        input.innings === (state.innings === 1 ? 2 : 1)
       ) {
+        allowed = true;
+        if (state.innings === 2) predictionCycle += 1;
+      }
+      if (!allowed) {
         throw new ConflictException('Prediction window is closed or does not match the next over');
       }
       const result = await client.query<PredictionRow>(
@@ -59,7 +69,7 @@ export class PredictionsService {
          ON CONFLICT (user_id, match_id, cycle, innings, over) DO NOTHING
          RETURNING id, match_id, cycle, innings, over, bucket, points, created_at`,
         [
-          randomUUID(), userId, matchId, match.current_cycle,
+          randomUUID(), userId, matchId, predictionCycle,
           input.innings, input.over, input.bucket,
         ],
       );

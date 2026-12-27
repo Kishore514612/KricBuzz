@@ -141,6 +141,10 @@ Each ball is represented as:
   be a non-negative integer; otherwise return 400 `VALIDATION_ERROR`. If it is
   greater than the latest `seq`, return `{"balls":[]}`. Unknown match returns
   404.
+- `GET /api/matches/:id/balls/current` returns only the active cycle and
+  innings as `{cycle,innings,latestSeq,target,balls}`, with `latestSeq` as the
+  cursor for subsequent replay. The existing
+  `GET /api/matches/:id/balls?since=` sequence-history contract is unchanged.
 - All listed success responses use HTTP 200:
   - `GET /api/matches`:
     `{"matches":[{"id":"demo","teams":[{"id":"...","name":"..."}],"status":"live","currentCycle":1}]}`
@@ -171,3 +175,7 @@ Each ball is represented as:
 - The match loops forever and `seq` does not reset between cycles.
 - The first over of each innings is open for prediction before that innings
   starts.
+- During the final over (over index 19), the following innings' first over may
+  be predicted; when the second innings reaches its final over, the next
+  cycle's first over may be predicted. An early innings transition opens the
+  new innings' first over.

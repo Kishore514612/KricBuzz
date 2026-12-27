@@ -18,6 +18,8 @@ interface SavedScorecard {
   version: 1;
   savedAt: string;
   lastSeq: number;
+  currentInnings?: number;
+  target?: number | null;
   match: Match;
   balls: Ball[];
 }
@@ -42,7 +44,16 @@ interface Ball {
   runsBat: number;
   extra: { type: string; runs: number } | null;
   wicket: { kind: string; out: Player } | null;
+  commentary?: string | null;
   createdAt: string;
+}
+
+interface CurrentInnings {
+  cycle: number;
+  innings: number;
+  latestSeq: number;
+  target: number | null;
+  balls: Ball[];
 }
 
 interface InningsSummaryMessage {
@@ -116,6 +127,12 @@ function isSavedScorecard(value: unknown): value is SavedScorecard {
     typeof value.savedAt !== 'string' ||
     !Number.isSafeInteger(value.lastSeq) ||
     (value.lastSeq as number) < 0 ||
+    (value.currentInnings !== undefined &&
+      value.currentInnings !== 1 &&
+      value.currentInnings !== 2) ||
+    (value.target !== undefined &&
+      value.target !== null &&
+      typeof value.target !== 'number') ||
     match.id !== 'demo' ||
     typeof match.status !== 'string' ||
     !Number.isSafeInteger(match.currentCycle) ||
@@ -171,27 +188,34 @@ function legal(ball: Ball): boolean {
   return ball.extra?.type !== 'wide' && ball.extra?.type !== 'noball';
 }
 
-function deriveTarget(balls: Ball[], cycle: number): { innings: number; over: number } {
-  const current = balls.filter((ball) => ball.cycle === cycle);
-  if (!current.length) return { innings: 1, over: 0 };
-  const latest = current[current.length - 1];
-  const inningBalls = current.filter((ball) => ball.innings === latest.innings);
+function deriveTarget(
+  balls: Ball[],
+  cycle: number,
+  innings: number,
+  inningsTarget: number | null,
+): { cycle: number; innings: number; over: number } {
+  const inningBalls = balls.filter(
+    (ball) => ball.cycle === cycle && ball.innings === innings,
+  );
+  if (!inningBalls.length) return { cycle, innings, over: 0 };
+  const latest = inningBalls[inningBalls.length - 1];
   const wickets = inningBalls.filter((ball) => ball.wicket).length;
   const legalBalls = inningBalls.filter(legal).length;
-  const firstInningsRuns = current
-    .filter((ball) => ball.innings === 1)
-    .reduce((sum, ball) => sum + totalRuns(ball), 0);
   const currentRuns = inningBalls.reduce((sum, ball) => sum + totalRuns(ball), 0);
   const inningsEnded =
     wickets >= 10 ||
     legalBalls >= 120 ||
-    (latest.innings === 2 && currentRuns >= firstInningsRuns + 1);
+    (innings === 2 && inningsTarget !== null && currentRuns >= inningsTarget);
   if (inningsEnded) {
-    return latest.innings === 1
-      ? { innings: 2, over: 0 }
-      : { innings: 1, over: 0 };
+    return innings === 1
+      ? { cycle, innings: 2, over: 0 }
+      : { cycle: cycle + 1, innings: 1, over: 0 };
   }
-  return { innings: latest.innings, over: latest.over + 1 };
+  const nextOver = latest.over + 1;
+  if (nextOver <= 19) return { cycle, innings, over: nextOver };
+  return innings === 1
+    ? { cycle, innings: 2, over: 0 }
+    : { cycle: cycle + 1, innings: 1, over: 0 };
 }
 
 async function requestJson<T>(
@@ -221,6 +245,8 @@ export function MatchCentre() {
   const [match, setMatch] = useState<Match | null>(null);
   const [matchError, setMatchError] = useState('');
   const [balls, setBalls] = useState<Ball[]>([]);
+  const [activeInnings, setActiveInnings] = useState(1);
+  const [inningsTarget, setInningsTarget] = useState<number | null>(null);
   const [isOnline, setIsOnline] = useState(true);
   const [scorecardUpdatedAt, setScorecardUpdatedAt] = useState<string | null>(null);
   const [feedError, setFeedError] = useState('');
@@ -252,6 +278,9 @@ export function MatchCentre() {
   const [busy, setBusy] = useState(false);
   const lastSeq = useRef(0);
   const restoringScorecard = useRef(false);
+  const hasSavedCursor = useRef(false);
+  const activeScope = useRef<{ cycle: number; innings: number } | null>(null);
+  const ballsRef = useRef<Ball[]>([]);
   const seenChat = useRef(new Set<string>());
   const socketRef = useRef<WebSocket | null>(null);
 
@@ -272,10 +301,46 @@ export function MatchCentre() {
         if (isSavedScorecard(parsed)) {
           hasSavedScorecard = true;
           restoringScorecard.current = true;
+          const savedBalls = [...parsed.balls].sort((left, right) => left.seq - right.seq);
+          const cycleBalls = savedBalls.filter(
+            (ball) => ball.cycle === parsed.match.currentCycle,
+          );
+          const currentInnings =
+            parsed.currentInnings ?? cycleBalls.at(-1)?.innings ?? 1;
+          const inningsBalls = cycleBalls.filter(
+            (ball) => ball.innings === currentInnings,
+          );
+          const firstInningsRuns = cycleBalls
+            .filter((ball) => ball.innings === 1)
+            .reduce((sum, ball) => sum + totalRuns(ball), 0);
+          const savedTarget =
+            parsed.target ??
+            (currentInnings === 2 && firstInningsRuns > 0
+              ? firstInningsRuns + 1
+              : null);
+          const lastSavedSeq = Math.max(
+            parsed.lastSeq,
+            ...savedBalls.map((ball) => ball.seq),
+          );
           setMatch(parsed.match);
-          setBalls(parsed.balls);
+          setActiveInnings(currentInnings);
+          setInningsTarget(savedTarget);
+          activeScope.current = {
+            cycle: parsed.match.currentCycle,
+            innings: currentInnings,
+          };
+          ballsRef.current = inningsBalls;
+          setBalls(inningsBalls);
+          setCommentary(
+            Object.fromEntries(
+              inningsBalls
+                .filter((ball) => ball.commentary)
+                .map((ball) => [ball.seq, ball.commentary as string]),
+            ),
+          );
           setScorecardUpdatedAt(parsed.savedAt);
-          lastSeq.current = parsed.lastSeq;
+          lastSeq.current = lastSavedSeq;
+          hasSavedCursor.current = lastSavedSeq > 0;
         } else {
           window.localStorage.removeItem(scorecardStorageKey);
         }
@@ -338,8 +403,13 @@ export function MatchCentre() {
       version: 1,
       savedAt,
       lastSeq: lastSeq.current,
+      currentInnings: activeInnings,
+      target: inningsTarget,
       match,
-      balls: balls.filter((ball) => ball.cycle === match.currentCycle),
+      balls: balls.filter(
+        (ball) =>
+          ball.cycle === match.currentCycle && ball.innings === activeInnings,
+      ),
     };
     try {
       window.localStorage.setItem(scorecardStorageKey, JSON.stringify(snapshot));
@@ -350,7 +420,7 @@ export function MatchCentre() {
         error instanceof Error ? error.message : String(error),
       );
     }
-  }, [match, balls]);
+  }, [match, balls, activeInnings, inningsTarget]);
 
   useEffect(() => {
     if (!match) return;
@@ -398,10 +468,39 @@ export function MatchCentre() {
   const addBall = useCallback((ball: Ball) => {
     if (!Number.isSafeInteger(ball.seq) || ball.seq <= lastSeq.current) return;
     lastSeq.current = ball.seq;
-    setBalls((previous) => {
-      if (previous.some((existing) => existing.seq === ball.seq)) return previous;
-      return [...previous, ball].sort((left, right) => left.seq - right.seq);
-    });
+    hasSavedCursor.current = true;
+    const previousScope = activeScope.current;
+    const scopeChanged =
+      previousScope?.cycle !== ball.cycle ||
+      previousScope?.innings !== ball.innings;
+    activeScope.current = { cycle: ball.cycle, innings: ball.innings };
+    if (scopeChanged) {
+      if (ball.innings === 2 && previousScope?.cycle === ball.cycle) {
+        const firstInningsRuns = ballsRef.current
+          .filter((existing) => existing.cycle === ball.cycle && existing.innings === 1)
+          .reduce((sum, existing) => sum + totalRuns(existing), 0);
+        setInningsTarget(firstInningsRuns + 1);
+      } else if (ball.innings === 1) {
+        setInningsTarget(null);
+      }
+    }
+    setActiveInnings(ball.innings);
+    setMatch((current) =>
+      current && current.currentCycle !== ball.cycle
+        ? { ...current, currentCycle: ball.cycle }
+        : current,
+    );
+    if (scopeChanged) {
+      setCommentary(ball.commentary ? { [ball.seq]: ball.commentary } : {});
+    } else if (ball.commentary) {
+      const text = ball.commentary;
+      setCommentary((previous) => ({ ...previous, [ball.seq]: text }));
+    }
+    const nextBalls = scopeChanged
+      ? [ball]
+      : [...ballsRef.current, ball].sort((left, right) => left.seq - right.seq);
+    ballsRef.current = nextBalls;
+    setBalls(nextBalls);
   }, []);
 
   const refreshLeaderboard = useCallback(async (matchId: string) => {
@@ -442,6 +541,46 @@ export function MatchCentre() {
       }
     };
 
+    const fetchCurrentInnings = async (): Promise<boolean> => {
+      try {
+        const current = await requestJson<CurrentInnings>(
+          `/matches/${matchId}/balls/current`,
+        );
+        if (disposed) return false;
+        activeScope.current = { cycle: current.cycle, innings: current.innings };
+        setActiveInnings(current.innings);
+        setInningsTarget(current.target);
+        setMatch((previous) =>
+          previous && previous.currentCycle !== current.cycle
+            ? { ...previous, currentCycle: current.cycle }
+            : previous,
+        );
+        ballsRef.current = current.balls;
+        setBalls(current.balls);
+        setCommentary(
+          Object.fromEntries(
+            current.balls
+              .filter((ball) => ball.commentary)
+              .map((ball) => [ball.seq, ball.commentary as string]),
+          ),
+        );
+        lastSeq.current = Math.max(
+          current.latestSeq,
+          ...current.balls.map((ball) => ball.seq),
+        );
+        hasSavedCursor.current = lastSeq.current > 0;
+        setFeedError('');
+        return true;
+      } catch (error) {
+        if (disposed) return false;
+        setFeedError(
+          error instanceof Error ? error.message : 'Unable to load the current innings.',
+        );
+        setConnection('recovering');
+        return false;
+      }
+    };
+
     const handleBall = async (ball: Ball) => {
       if (ball.seq <= lastSeq.current) return;
       if (ball.seq > lastSeq.current + 1) {
@@ -455,6 +594,13 @@ export function MatchCentre() {
 
     const open = () => {
       if (disposed) return;
+      if (
+        socketRef.current &&
+        (socketRef.current.readyState === WebSocket.OPEN ||
+          socketRef.current.readyState === WebSocket.CONNECTING)
+      ) {
+        return;
+      }
       setConnection(attempt === 0 ? 'connecting' : 'recovering');
       const socketUrl = new URL(apiUrl);
       socketUrl.protocol = socketUrl.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -472,14 +618,6 @@ export function MatchCentre() {
         void fetchMissedBalls().then((recovered) => {
           if (recovered) setConnection('live');
         });
-        void requestJson<{ matches: Match[] }>('/matches')
-          .then((data) => {
-            const latest = data.matches.find((entry) => entry.id === matchId);
-            if (latest) setMatch(latest);
-          })
-          .catch((error: unknown) => {
-            setFeedError(error instanceof Error ? error.message : 'Unable to refresh match state.');
-          });
         void refreshLeaderboard(matchId);
       };
       socket.onmessage = (event) => {
@@ -491,6 +629,12 @@ export function MatchCentre() {
             await handleBall(message as Ball);
           } else if (envelope.type === 'commentary' && typeof envelope.ballSeq === 'number' && typeof envelope.text === 'string') {
             setCommentary((previous) => ({ ...previous, [envelope.ballSeq as number]: envelope.text as string }));
+            ballsRef.current = ballsRef.current.map((ball) =>
+              ball.seq === envelope.ballSeq
+                ? { ...ball, commentary: envelope.text as string }
+                : ball,
+            );
+            setBalls(ballsRef.current);
           } else if (envelope.type === 'chat' && typeof envelope.id === 'string') {
             addChat(envelope as unknown as ChatMessage);
           } else if (envelope.type === 'chat_history' && Array.isArray(envelope.messages)) {
@@ -502,8 +646,7 @@ export function MatchCentre() {
             await refreshLeaderboard(matchId);
           } else if (envelope.type === 'summary') {
             if (isInningsSummaryMessage(message)) setInningsSummary(message);
-            const data = await requestJson<{ matches: Match[] }>('/matches');
-            setMatch(data.matches.find((entry) => entry.id === matchId) ?? null);
+            await fetchCurrentInnings();
           }
         }).catch((error: unknown) => {
           setFeedError(error instanceof Error ? error.message : 'Unable to process live update.');
@@ -526,12 +669,30 @@ export function MatchCentre() {
     };
     const handleOnline = () => {
       setIsOnline(true);
-      void fetchMissedBalls();
+      if (hasSavedCursor.current) {
+        void fetchMissedBalls();
+      } else {
+        void fetchCurrentInnings().then((loaded) => {
+          if (loaded && socketRef.current?.readyState !== WebSocket.OPEN) open();
+        });
+      }
     };
     const handleOffline = () => setIsOnline(false);
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
-    open();
+    const initialize = async () => {
+      if (hasSavedCursor.current) {
+        open();
+        return;
+      }
+      const loaded = await fetchCurrentInnings();
+      if (loaded) {
+        open();
+      } else if (!disposed) {
+        reconnectTimer = setTimeout(() => void initialize(), 5000);
+      }
+    };
+    void initialize();
     void refreshLeaderboard(matchId);
     return () => {
       disposed = true;
@@ -557,13 +718,13 @@ export function MatchCentre() {
     () => balls.filter((ball) => ball.cycle === cycle),
     [balls, cycle],
   );
-  const latestInnings = cycleBalls.at(-1)?.innings ?? 1;
-  const inningsBalls = cycleBalls.filter((ball) => ball.innings === latestInnings);
+  const latestInnings = activeInnings;
+  const inningsBalls = cycleBalls.filter((ball) => ball.innings === activeInnings);
   const runs = inningsBalls.reduce((sum, ball) => sum + totalRuns(ball), 0);
   const wickets = inningsBalls.filter((ball) => ball.wicket).length;
   const legalBalls = inningsBalls.filter(legal).length;
   const runRate = legalBalls === 0 ? 0 : (runs * 6) / legalBalls;
-  const target = deriveTarget(balls, cycle);
+  const target = deriveTarget(balls, cycle, activeInnings, inningsTarget);
 
   async function submitAuth(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -604,7 +765,12 @@ export function MatchCentre() {
           bucket: selectedBucket,
         }),
       });
-      setPredictionMessage(`Prediction saved for innings ${target.innings}, over ${target.over + 1}.`);
+      const nextCycle = target.cycle !== match.currentCycle
+        ? `cycle ${target.cycle}, `
+        : '';
+      setPredictionMessage(
+        `Prediction saved for ${nextCycle}innings ${target.innings}, over ${target.over + 1}.`,
+      );
       setSelectedBucket(null);
     } catch (error) {
       setPredictionMessage(error instanceof Error ? error.message : 'Unable to save prediction.');
@@ -898,7 +1064,7 @@ export function MatchCentre() {
                   </span>
                   <div className="ball-description">
                     <strong>{ball.wicket ? `${ball.wicket.out.name} out` : `${ball.batter.name} · ${ball.bowler.name}`}</strong>
-                    <span>{commentary[ball.seq] ?? `${totalRuns(ball)} run${totalRuns(ball) === 1 ? '' : 's'} on the delivery`}</span>
+                    <span>{commentary[ball.seq] ?? ball.commentary ?? `${totalRuns(ball)} run${totalRuns(ball) === 1 ? '' : 's'} on the delivery`}</span>
                   </div>
                 </li>
               ))}

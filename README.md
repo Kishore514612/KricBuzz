@@ -5,10 +5,15 @@ clarifications are in [`docs/requirements-clarifications.md`](docs/requirements-
 Environment and deployment settings are documented in
 [`docs/configuration.md`](docs/configuration.md).
 
+## Live deployment
+
+- Web app: [https://kricbuzz-psi.vercel.app](https://kricbuzz-psi.vercel.app)
+- API: [https://cricbuzz-0bz3.onrender.com/api](https://cricbuzz-0bz3.onrender.com/api)
+
 ## Current implementation
 
 - Next.js match centre at `http://localhost:3000`
-- Installable PWA with an offline last-saved scorecard and sequence-based ball recovery
+- Installable PWA that loads only the active innings, saves that innings for offline use, and recovers missed balls by sequence
 - Offline storage is limited to app assets and scorecard data; auth and chat data are not cached
 - NestJS REST API at `http://localhost:3001/api` and WebSocket at `/ws`
 - PostgreSQL persistence for matches, balls, users, predictions, and chat
@@ -20,6 +25,24 @@ Environment and deployment settings are documented in
 The app requires PostgreSQL and Redis. Ask, chat moderation, and generated
 commentary use the configured AI providers when available; chat moderation
 returns 503 when no provider is available.
+
+## Architecture and scaling
+
+The Next.js PWA is the presentation layer. It loads the active innings from
+`GET /api/matches/:id/balls/current`, then follows ball and commentary events
+over `/ws`.
+PostgreSQL is the durable source for deliveries, commentary, predictions,
+chat, and replay cursors. Redis coordinates simulator ownership and rate
+limits, and fans WebSocket events across API instances; reconnect replay reads
+missed deliveries from PostgreSQL by sequence number.
+
+For horizontal API scaling, run stateless API replicas behind a load balancer
+that supports WebSocket upgrades. Replicas must share the same PostgreSQL and
+Redis services; Redis Pub/Sub carries cross-instance fan-out, while sequence
+replay protects clients from transient disconnects. Monitor PostgreSQL pool
+usage and Redis capacity as replica count and concurrent sockets grow. Redis
+Pub/Sub is not durable, so PostgreSQL remains the recovery path. The web PWA
+can scale independently through its static hosting/CDN.
 
 ## Run locally
 
@@ -41,4 +64,14 @@ commentary. The API uses keyword/template fallbacks for Ask/commentary; chat
 moderation deliberately fails closed if AI moderation is unavailable.
 Configure VAPID keys as described in `docs/configuration.md` to enable wicket
 push alerts. Ask answers can be read aloud using the browser's speech synthesis.
+
+To exercise WebSocket fan-out against a live or staging URL, run:
+
+```powershell
+npm run test:ws-load -w @krikbuzz/api -- "wss://your-api-host/ws?matchId=demo" 60
+```
+
+The script connects 50 clients, checks that each observed ball reaches all
+clients within one second, then verifies replay using `since`. It requires a
+ball to be delivered during the selected duration.
 

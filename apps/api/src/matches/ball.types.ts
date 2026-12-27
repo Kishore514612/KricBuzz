@@ -18,5 +18,6 @@ export interface BallDto {
   runsBat: number;
   extra: { type: string; runs: number } | null;
   wicket: { kind: string; out: PlayerDto } | null;
+  commentary?: string | null;
   createdAt: string;
 }

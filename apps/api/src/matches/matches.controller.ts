@@ -33,5 +33,10 @@ export class MatchesController {
 
     return this.matchesService.getBalls(id, parsed);
   }
+
+  @Get(':id/balls/current')
+  getCurrentInnings(@Param('id') id: string) {
+    return this.matchesService.getCurrentInnings(id);
+  }
 }
 

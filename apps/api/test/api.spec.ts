@@ -34,6 +34,17 @@ before(async () => {
   process.env.REDIS_URL = 'redis://127.0.0.1:6379';
   const database = {
     query: async (sql: string, values: unknown[] = []) => {
+      if (sql.includes('simulator_state')) {
+        return {
+          rows: [{
+            current_cycle: 1,
+            current_innings: 1,
+            latest_seq: '0',
+            target: null,
+          }],
+          rowCount: 1,
+        };
+      }
       if (sql.includes('FROM cricket_match WHERE id = $1')) {
         const exists = values[0] === 'demo';
         return { rows: exists ? [{ '?column?': 1 }] : [], rowCount: exists ? 1 : 0 };
@@ -197,6 +208,18 @@ test('balls defaults since to zero and returns an empty feed', async () => {
   const response = await fetch(`${baseUrl}/api/matches/demo/balls`);
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { balls: [] });
+});
+
+test('current-innings feed starts at the active innings without replaying match history', async () => {
+  const response = await fetch(`${baseUrl}/api/matches/demo/balls/current`);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    cycle: 1,
+    innings: 1,
+    latestSeq: 0,
+    target: null,
+    balls: [],
+  });
 
   const beyondLatest = await fetch(`${baseUrl}/api/matches/demo/balls?since=999`);
   assert.equal(beyondLatest.status, 200);

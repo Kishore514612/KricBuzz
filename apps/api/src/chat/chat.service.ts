@@ -96,14 +96,25 @@ export class ChatService {
   }
 
   private isBlocked(text: string): boolean {
-    const normalized = text.normalize('NFKC').toLowerCase().replace(/[^a-z0-9\u0900-\u097f]/g, '');
+    const normalizeWords = (value: string) =>
+      value
+        .normalize('NFKC')
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}]+/gu, ' ')
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean);
+    const words = normalizeWords(text);
     const configured = process.env.LOCAL_BLOCKLIST
       ?.split(',')
-      .map((term) => term.trim().toLowerCase())
-      .filter(Boolean);
-    const terms = configured?.length ? configured : DEFAULT_BLOCKLIST;
-    return terms.some((term) =>
-      normalized.includes(term.normalize('NFKC').replace(/[^a-z0-9\u0900-\u097f]/g, '')),
-    );
+      .map((term) => normalizeWords(term))
+      .filter((term) => term.length > 0);
+    const terms = configured?.length ? configured : DEFAULT_BLOCKLIST.map(normalizeWords);
+    return terms.some((term) => {
+      if (!term.length) return false;
+      return words.some((_, start) =>
+        term.every((word, offset) => words[start + offset] === word),
+      );
+    });
   }
 }
