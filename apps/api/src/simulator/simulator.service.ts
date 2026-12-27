@@ -427,6 +427,8 @@ export class SimulatorService implements OnApplicationShutdown {
   }
 
   private teamName(teamId: string): string {
-    return teamId === 't1' ? 'Harbor Hawks' : 'Coastal Kings';
+    if (teamId === 't1') return 'Chennai Super Kings';
+    if (teamId === 't2') return 'Royal Challengers Bengaluru';
+    return teamId;
   }
 }

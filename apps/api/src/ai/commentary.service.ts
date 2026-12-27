@@ -29,10 +29,16 @@ export class CommentaryService {
     this.flushing = true;
     const items = this.batch.splice(0, 10);
     try {
+      const roster = await this.database.query<{ name: string }>(
+        'SELECT name FROM player',
+      );
+      const knownPlayers = new Set(
+        roster.rows.map((player) => player.name.toLowerCase()),
+      );
       const lines = await this.llm.commentOnBalls(items);
       for (let index = 0; index < items.length; index += 1) {
         const ball = items[index];
-        const line = this.isValidLine(ball, lines[index])
+        const line = this.isValidLine(ball, lines[index], knownPlayers)
           ? lines[index]
           : this.template(ball);
         await this.storeAndEmit(ball, line);
@@ -84,7 +90,11 @@ export class CommentaryService {
     return `${ball.batter.name} scored ${ball.runsBat} off the bat.`;
   }
 
-  private isValidLine(ball: BallDto, text: string): boolean {
+  private isValidLine(
+    ball: BallDto,
+    text: string,
+    knownPlayers: ReadonlySet<string>,
+  ): boolean {
     const players = [ball.batter, ball.nonStriker, ball.bowler, ball.wicket?.out]
       .filter((player): player is NonNullable<typeof player> => player !== null && player !== undefined);
     const participants = new Set(players.map((player) => player.id));
@@ -110,21 +120,16 @@ export class CommentaryService {
       }
     }
 
-    const knownPlayers = [
-      'Aarav Mehta', 'Dev Malhotra', 'Ishaan Rao', 'Kabir Shah',
-      'Neel Kapoor', 'Rohan Iyer', 'Samar Joshi', 'Vikram Nair',
-      'Arjun Desai', 'Kunal Bhat', 'Yash Verma', 'Aditya Sen',
-      'Dhruv Menon', 'Karan Gill', 'Manav Sethi', 'Pranav Das',
-      'Rehan Ali', 'Shaurya Bose', 'Tanmay Roy', 'Uday Kulkarni',
-      'Varun Pillai', 'Zain Qureshi',
-    ];
-    return knownPlayers.every((name) => {
-      if (!new RegExp(`\\b${name}\\b`, 'i').test(text)) return true;
-      return players.some(
+    for (const name of knownPlayers) {
+      const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (!new RegExp(`\\b${escapedName}\\b`, 'i').test(text)) continue;
+      const isParticipant = players.some(
         (player) =>
           participants.has(player.id) &&
-          player.name.toLowerCase() === name.toLowerCase(),
+          player.name.toLowerCase() === name,
       );
-    });
+      if (!isParticipant) return false;
+    }
+    return true;
   }
 }

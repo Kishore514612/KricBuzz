@@ -10,20 +10,20 @@ config({ path: join(__dirname, '..', '..', '..', '.env') });
 const teams = [
   {
     id: 't1',
-    name: 'Harbor Hawks',
+    name: 'Chennai Super Kings',
     players: [
-      'Aarav Mehta', 'Dev Malhotra', 'Ishaan Rao', 'Kabir Shah',
-      'Neel Kapoor', 'Rohan Iyer', 'Samar Joshi', 'Vikram Nair',
-      'Arjun Desai', 'Kunal Bhat', 'Yash Verma',
+      'Sanju Samson', 'Ayush Mhatre', 'Ruturaj Gaikwad', 'Dewald Brevis',
+      'Shivam Dube', 'Kartik Sharma', 'Jamie Overton', 'Anshul Kamboj',
+      'Akeal Hosein', 'Noor Ahmad', 'Avesh Khan',
     ],
   },
   {
     id: 't2',
-    name: 'Coastal Kings',
+    name: 'Royal Challengers Bengaluru',
     players: [
-      'Aditya Sen', 'Dhruv Menon', 'Karan Gill', 'Manav Sethi',
-      'Pranav Das', 'Rehan Ali', 'Shaurya Bose', 'Tanmay Roy',
-      'Uday Kulkarni', 'Varun Pillai', 'Zain Qureshi',
+      'Virat Kohli', 'Phil Salt', 'Devdutt Padikkal', 'Rajat Patidar',
+      'Jitesh Sharma', 'Tim David', 'Krunal Pandya', 'Romario Shepherd',
+      'Bhuvneshwar Kumar', 'Josh Hazlewood', 'Suyash Sharma',
     ],
   },
 ];

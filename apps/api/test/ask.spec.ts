@@ -12,9 +12,9 @@ test('current-score questions return batting side, players at crease, and score'
       }
       return {
         rows: [{
-          batting_team: 'Harbor Hawks',
-          striker: 'Aarav Mehta',
-          non_striker: 'Dev Malhotra',
+          batting_team: 'Chennai Super Kings',
+          striker: 'Sanju Samson',
+          non_striker: 'Ayush Mhatre',
           runs: '42',
           wickets: '1',
           legal_balls: '15',
@@ -30,7 +30,7 @@ test('current-score questions return batting side, players at crease, and score'
 
   const result = await service.answer('demo', "Who's batting, and what's the score?");
   assert.deepEqual(result, {
-    answer: 'The Harbor Hawks are batting at 42/1 after 2.3 overs; Aarav Mehta and Dev Malhotra are at the crease.',
+    answer: 'The Chennai Super Kings are batting at 42/1 after 2.3 overs; Sanju Samson and Ayush Mhatre are at the crease.',
   });
 });
 
@@ -43,7 +43,7 @@ test('match progress answers with first-innings metrics and no target', async ()
             rows: [{
               innings: 1,
               target: null,
-              batting_team: 'Harbor Hawks',
+              batting_team: 'Chennai Super Kings',
               runs: '42',
               wickets: '1',
               legal_balls: '15',
@@ -59,7 +59,7 @@ test('match progress answers with first-innings metrics and no target', async ()
   const result = await service.answer('demo', 'Is the match close or one-sided?');
   assert.equal(
     result.answer,
-    'First innings: Harbor Hawks are 42/1 after 2.3 overs, with a run rate of 16.80. There is no target yet.',
+    'First innings: Chennai Super Kings are 42/1 after 2.3 overs, with a run rate of 16.80. There is no target yet.',
   );
 });
 
@@ -72,7 +72,7 @@ test('match progress answers with chase target, remaining balls, wickets, and re
             rows: [{
               innings: 2,
               target: 100,
-              batting_team: 'Coastal Kings',
+              batting_team: 'Royal Challengers Bengaluru',
               runs: '64',
               wickets: '3',
               legal_balls: '89',
@@ -88,7 +88,7 @@ test('match progress answers with chase target, remaining balls, wickets, and re
   const result = await service.answer('demo', 'Is the match close or one-sided?');
   assert.equal(
     result.answer,
-    'Second innings: Coastal Kings need 36 runs from 31 balls with 7 wickets in hand (target 100); required run rate is 6.97.',
+    'Second innings: Royal Challengers Bengaluru need 36 runs from 31 balls with 7 wickets in hand (target 100); required run rate is 6.97.',
   );
 });
 
@@ -99,10 +99,10 @@ test('standouts reports only the top scorer and credited wicket-taking bowler', 
         return { rows: [{ current_cycle: 1, innings: 2 }] };
       }
       if (sql.includes('batter_id')) {
-        return { rows: [{ name: 'Aarav Mehta', runs: '47', balls_faced: '32' }] };
+        return { rows: [{ name: 'Sanju Samson', runs: '47', balls_faced: '32' }] };
       }
       return {
-        rows: [{ name: 'Aditya Sen', wickets: '2', conceded: '19', legal_balls: '18' }],
+        rows: [{ name: 'Bhuvneshwar Kumar', wickets: '2', conceded: '19', legal_balls: '18' }],
       };
     },
   };
@@ -115,7 +115,7 @@ test('standouts reports only the top scorer and credited wicket-taking bowler', 
   const result = await service.answer('demo', "Who's playing well today?");
   assert.equal(
     result.answer,
-    'Top scorer: Aarav Mehta with 47 runs off 32 balls. Best bowler: Aditya Sen with 2 wickets and 19 runs conceded.',
+    'Top scorer: Sanju Samson with 47 runs off 32 balls. Best bowler: Bhuvneshwar Kumar with 2 wickets and 19 runs conceded.',
   );
 });
 
